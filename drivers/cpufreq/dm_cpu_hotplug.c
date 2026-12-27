@@ -990,6 +990,7 @@ static int on_run(void *data)
 {
 	int on_cpu = 0;
 	int ret;
+	unsigned long boot_deadline = jiffies + msecs_to_jiffies(40000);
 
 	struct cpumask thread_cpumask;
 
@@ -998,8 +999,12 @@ static int on_run(void *data)
 	sched_setaffinity(0, &thread_cpumask);
 
 	while (!kthread_should_stop()) {
+		if (time_before(jiffies, boot_deadline))
+			goto sleep;
+
 		calc_load();
 		exe_cmd = diagnose_condition();
+
 
 #ifdef DM_HOTPLUG_DEBUG
 		pr_info("frequency info : %d, prev_cmd %d, exe_cmd %d\n",
