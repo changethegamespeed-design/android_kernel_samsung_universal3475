@@ -1007,6 +1007,7 @@ static int on_run(void *data)
 		exe_cmd = diagnose_condition();
 
 
+
 #ifdef DM_HOTPLUG_DEBUG
 		pr_info("frequency info : %d, prev_cmd %d, exe_cmd %d\n",
 				cur_load_freq, prev_cmd, exe_cmd);
