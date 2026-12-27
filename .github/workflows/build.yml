@@ -35,7 +35,8 @@ jobs:
       - name: Clone Google GCC toolchain
         run: |
           echo "Cloning GCC ARM32..."
-          git clone --depth=1 -b android-7.1.2_r36 https://googlesource.com /tmp/gcc-arm
+          TOOLCHAIN_URL="https://googlesource.com"
+          git clone --depth=1 -b android-7.1.2_r36 "${TOOLCHAIN_URL}" /tmp/gcc-arm
 
       - name: Verify toolchain
         run: |
@@ -72,7 +73,8 @@ jobs:
 
       - name: Package AnyKernel2
         run: |
-          git clone --depth=1 https://github.com anykernel
+          AK_URL="https://github.com"
+          git clone --depth=1 "${AK_URL}" anykernel
           cd anykernel
           rm -f zImage zImage-dtb Image Image.gz *.dtb
 
