@@ -269,8 +269,10 @@ int __init exynos3475_cpufreq_init(struct exynos_dvfs_info *info)
 	info->suspend_freq = exynos3475_freq_table[L9].frequency;
 	info->cpu_clk = cpu_pll;
 	/* booting frequency is 1.2GHz ~ 1.3GHz */
-	info->boot_cpu_min_qos = exynos3475_freq_table[CONFIG_BOOTING_FREQ].frequency;
+		/* Keep max clock at stock 1.3GHz (L2) during boot without forcing a high min floor */
+	info->boot_cpu_min_qos = 0;
 	info->boot_cpu_max_qos = exynos3475_freq_table[CONFIG_BOOTING_FREQ].frequency;
+
 	info->bus_table = exynos3475_bus_table;
 	info->set_ema = exynos3475_set_ema;
 
