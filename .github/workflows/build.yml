@@ -1,57 +1,108 @@
-name: Build Exynos 3475 j2lte boot.img
+name: Compile 3475-Kernel (LineageOS 19.1)
 
 on:
+  push:
+    branches:
+      - lineage-19.1_ext4-backport
   workflow_dispatch:
-    inputs:
-      donor_boot_url:
-        description: 'Direct URL to your current j2lte LineageOS 19.1 boot.img (optional - leave blank for zImage-dtb only)'
-        required: false
-        default: ''
+
+env:
+  KERNEL_ARCH: "arm"
+  KBUILD_BUILD_USER: "github-actions"
+  KBUILD_BUILD_HOST: "ci-server"
 
 jobs:
-  build:
+  build_and_package:
+    name: Build kernel & Package AnyKernel2
     runs-on: ubuntu-22.04
+
     steps:
-      - name: Checkout kernel source
+      - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
 
-      - name: Install build dependencies & ARM toolchain
+      - name: Install dependencies
         run: |
+          export DEBIAN_FRONTEND=noninteractive
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache curl flex git libssl-dev libncurses5-dev lzop python3 wget gcc-arm-linux-gnueabi
+          sudo apt-get install -y bc bison flex build-essential libssl-dev libelf-dev cpio kmod git zip curl ca-certificates jq \
+            wget libffi-dev zlib1g-dev libreadline-dev libsqlite3-dev libbz2-dev libncurses5-dev libgdbm-dev liblzma-dev tk-dev
 
-      - name: Configure and compile j2lte kernel
+      - name: Configure git
         run: |
-          export ARCH=arm
-          export SUBARCH=arm
-          export CROSS_COMPILE=arm-linux-gnueabi-
-          DEFCONFIG=$(ls arch/arm/configs/*j2lte*_defconfig | head -n 1 | xargs -n 1 basename)
-          echo "Using defconfig: $DEFCONFIG"
-          make O=out "$DEFCONFIG"
-          make O=out -j$(nproc) zImage-dtb
+          git config --global http.sslVerify false
+          git config --global url."https://".insteadOf git://
 
-      - name: Repack boot.img (if donor_boot_url is provided)
-        if: ${{ github.event.inputs.donor_boot_url != '' }}
+      - name: Clone Google GCC toolchain
         run: |
-          git clone --depth=1 https://github.com aik
-          wget -O aik/boot.img "${{ github.event.inputs.donor_boot_url }}"
-          cd aik
-          chmod +x unpackimg.sh repackimg.sh
-          ./unpackimg.sh boot.img
-          cp ../out/arch/arm/boot/zImage-dtb split_img/boot.img-zImage
-          ./repackimg.sh
-          cp image-new.img ../boot.img
-          cd ..
-          tar -H ustar -c boot.img > boot-j2lte.tar
+          echo "Cloning GCC ARM32..."
+          git clone --depth=1 -b android-7.1.2_r36 https://googlesource.com /tmp/gcc-arm
 
-      - name: Upload build artifacts
+      - name: Verify toolchain
+        run: |
+          /tmp/gcc-arm/bin/arm-eabi-gcc --version
+
+      - name: Build kernel
+        run: |
+          export PATH="/tmp/gcc-arm/bin:${PATH}"
+          export ARCH=${KERNEL_ARCH}
+          export CROSS_COMPILE="arm-eabi-"
+
+          mkdir -p out
+
+          if [ -f "arch/arm/configs/lineage-j2lte_defconfig" ]; then
+            DEFCONFIG="lineage-j2lte_defconfig"
+          elif [ -f "arch/arm/configs/lineage_j2lte_defconfig" ]; then
+            DEFCONFIG="lineage_j2lte_defconfig"
+          else
+            DEFCONFIG=$(ls arch/arm/configs/*j2lte*_defconfig | head -n 1 | xargs -n 1 basename)
+          fi
+          echo "Using defconfig: ${DEFCONFIG}"
+
+          make O=out "${DEFCONFIG}"
+
+          echo "Building 3475-kernel..."
+          mkdir -p out/security/tima_uevent
+          make -j$(nproc) \
+            HOSTCFLAGS="-fcommon" \
+            HOSTLDFLAGS="-fcommon" \
+            KCFLAGS="-Wno-error" \
+            CONFIG_WERROR=n \
+            O=out \
+            2>&1 | tee build.log
+
+      - name: Package AnyKernel2
+        run: |
+          git clone --depth=1 https://github.com anykernel
+          cd anykernel
+          rm -f zImage zImage-dtb Image Image.gz *.dtb
+
+          if [ -f "../out/arch/${KERNEL_ARCH}/boot/zImage-dtb" ]; then
+            cp ../out/arch/${KERNEL_ARCH}/boot/zImage-dtb zImage
+            echo "✓ Copied zImage-dtb as zImage"
+          elif [ -f "../out/arch/${KERNEL_ARCH}/boot/zImage" ]; then
+            cp ../out/arch/${KERNEL_ARCH}/boot/zImage zImage
+            echo "✓ Copied zImage"
+          else
+            echo "✗ No kernel image found!"
+            ls -lah ../out/arch/${KERNEL_ARCH}/boot/
+            exit 1
+          fi
+
+          cp ../out/arch/${KERNEL_ARCH}/boot/dtb*.img . 2>/dev/null || echo "No DTB files"
+
+          zip -r9 "../3475Kernel-los19-${{ github.sha }}.zip" * -x .git README.md
+
+      - name: Upload AnyKernel package
         uses: actions/upload-artifact@v4
         with:
-          name: j2lte-kernel-output
-          path: |
-            out/arch/arm/boot/zImage-dtb
-            boot.img
-            boot-j2lte.tar
-          if-no-files-found: ignore
+          name: 3475Kernel-los19
+          path: 3475Kernel-los19-${{ github.sha }}.zip
+          retention-days: 30
+
+      - name: Upload build log
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log-${{ github.sha }}
+          path: ${{ github.workspace }}/build.log
+          retention-days: 7
