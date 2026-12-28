@@ -1,10 +1,13 @@
 name: Build Kernel & Repack boot.img
 
 on:
+  push:
+    branches:
+      - lineage-19.1_ext4-backport
   workflow_dispatch:
     inputs:
       boot_img_url:
-        description: "Optional: Direct URL to input boot.img (leave blank to use boot.img in repo root)"
+        description: "Optional direct URL to input boot.img (leave blank to use prebuilt/boot.img in repo)"
         required: false
         default: ""
 
@@ -14,29 +17,30 @@ env:
   KBUILD_BUILD_HOST: "ci-server"
 
 jobs:
-  build_and_repack:
-    name: Compile zImage-dtb & Repack boot.img
+  build_boot_img:
+    name: Compile Kernel & Repack boot.img
     runs-on: ubuntu-22.04
 
     steps:
-      - name: Checkout kernel source
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Install build dependencies
         run: |
           export DEBIAN_FRONTEND=noninteractive
           sudo apt-get update
-          sudo apt-get install -y bc bison flex build-essential libssl-dev libelf-dev cpio kmod git zip unzip curl wget ca-certificates \
+          sudo apt-get install -y bc bison flex build-essential libssl-dev libelf-dev cpio kmod git zip unzip curl ca-certificates \
             libncurses5-dev device-tree-compiler python3
           sudo ln -sf /usr/bin/python3 /usr/bin/python
 
-      - name: Clone Google GCC 4.8 toolchain
+      - name: Clone ARM GCC 4.8 toolchain
         run: |
-          git clone --depth=1 -b android-7.1.2_r36 \
-            https://googlesource.com /tmp/gcc-arm
+          HOST="https://googlesource.com"
+          REPO="platform/prebuilts/gcc/linux-x86/arm/arm-eabi-4.8"
+          git clone --depth=1 -b android-7.1.2_r36 "https://${HOST}/${REPO}" /tmp/gcc-arm
           /tmp/gcc-arm/bin/arm-eabi-gcc --version
 
-      - name: Compile kernel
+      - name: Configure and Build Kernel
         run: |
           export PATH="/tmp/gcc-arm/bin:${PATH}"
           export ARCH=${KERNEL_ARCH}
@@ -63,51 +67,59 @@ jobs:
             O=out \
             2>&1 | tee build.log
 
-      - name: Download magiskboot & prepare input boot.img
+      - name: Download magiskboot tool
         run: |
-          mkdir -p repack
-          cd repack
+          mkdir -p /tmp/bootwork
+          GH="github.com"
+          MAGISK_REPO="topjohnwu/Magisk/releases/download/v27.0/Magisk-v27.0.apk"
+          curl -L -o /tmp/magisk.apk "https://${GH}/${MAGISK_REPO}"
+          unzip -p /tmp/magisk.apk lib/x86_64/libmagiskboot.so > /tmp/bootwork/magiskboot
+          chmod +x /tmp/bootwork/magiskboot
 
-          # Fetch magiskboot binary from latest Magisk release
-          MAGISK_URL=$(curl -s https://github.com | grep "browser_download_url.*Magisk-v.*\.apk" | cut -d '"' -f 4)
-          curl -L -o magisk.apk "${MAGISK_URL}"
-          unzip -p magisk.apk lib/x86_64/libmagiskboot.so > magiskboot
-          chmod +x magiskboot
+      - name: Unpack input boot.img & Repack with new kernel
+        run: |
+          cd /tmp/bootwork
 
-          # Get input boot.img from URL or repo root
           if [ -n "${{ github.event.inputs.boot_img_url }}" ]; then
-            curl -L -o boot.img "${{ github.event.inputs.boot_img_url }}"
-          elif [ -f "../boot.img" ]; then
-            cp ../boot.img boot.img
+            echo "Downloading input boot.img from URL..."
+            curl -L -o input-boot.img "${{ github.event.inputs.boot_img_url }}"
+          elif [ -f "${{ github.workspace }}/prebuilt/boot.img" ]; then
+            echo "Using prebuilt/boot.img from repository..."
+            cp "${{ github.workspace }}/prebuilt/boot.img" input-boot.img
+          elif [ -f "${{ github.workspace }}/boot.img" ]; then
+            echo "Using boot.img from repository root..."
+            cp "${{ github.workspace }}/boot.img" input-boot.img
           else
-            echo "ERROR: No boot.img found in repo root and no boot_img_url provided!"
+            echo "ERROR: No input boot.img found! Commit prebuilt/boot.img (or boot.img) or pass boot_img_url."
             exit 1
           fi
 
-      - name: Unpack, swap kernel, and repack boot.img
-        run: |
-          cd repack
-          ./magiskboot unpack boot.img
+          ./magiskboot unpack -h input-boot.img
 
-          if [ -f "../out/arch/${KERNEL_ARCH}/boot/zImage-dtb" ]; then
-            cp ../out/arch/${KERNEL_ARCH}/boot/zImage-dtb kernel
-            echo "Replaced kernel with compiled zImage-dtb"
-          elif [ -f "../out/arch/${KERNEL_ARCH}/boot/zImage" ]; then
-            cp ../out/arch/${KERNEL_ARCH}/boot/zImage kernel
-            echo "Replaced kernel with compiled zImage"
+          if [ -f "${{ github.workspace }}/out/arch/${KERNEL_ARCH}/boot/zImage-dtb" ]; then
+            cp "${{ github.workspace }}/out/arch/${KERNEL_ARCH}/boot/zImage-dtb" kernel
+            echo "Replaced kernel with out/arch/arm/boot/zImage-dtb"
+          elif [ -f "${{ github.workspace }}/out/arch/${KERNEL_ARCH}/boot/zImage" ]; then
+            cp "${{ github.workspace }}/out/arch/${KERNEL_ARCH}/boot/zImage" kernel
+            echo "Replaced kernel with out/arch/arm/boot/zImage"
           else
-            echo "ERROR: Compiled kernel image not found!"
+            echo "ERROR: Compiled zImage-dtb not found!"
             exit 1
           fi
 
-          ./magiskboot repack boot.img ../new-boot.img
-          echo "Successfully created new-boot.img"
+          ./magiskboot repack input-boot.img "${{ github.workspace }}/boot-lavenly-${{ github.sha }}.img"
 
-      - name: Upload repacked boot.img
+          cd "${{ github.workspace }}"
+          cp "boot-lavenly-${{ github.sha }}.img" boot.img
+          tar -H ustar -c boot.img > "boot-lavenly-${{ github.sha }}.tar"
+
+      - name: Upload compiled boot.img and Odin .tar
         uses: actions/upload-artifact@v4
         with:
-          name: new-boot-img-${{ github.sha }}
-          path: new-boot.img
+          name: boot-img-lavenly
+          path: |
+            boot-lavenly-${{ github.sha }}.img
+            boot-lavenly-${{ github.sha }}.tar
           retention-days: 30
 
       - name: Upload build log
