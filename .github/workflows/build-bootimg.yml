@@ -33,7 +33,7 @@ jobs:
             libncurses5-dev device-tree-compiler python3
           sudo ln -sf /usr/bin/python3 /usr/bin/python
 
-       - name: Clone ARM GCC 4.8 toolchain
+      - name: Clone ARM GCC 4.8 toolchain
         run: |
           URL=$(printf "https://%s.%s.%s/platform/prebuilts/gcc/linux-x86/arm/arm-eabi-4.8" "android" "googlesource" "com")
           echo "Cloning from: ${URL}"
