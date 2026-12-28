@@ -13,7 +13,7 @@ env:
 
 jobs:
   build_and_package:
-    name: Build kernel & Package AnyKernel2
+    name: Build kernel & Package AnyKernel
     runs-on: ubuntu-22.04
 
     steps:
@@ -25,18 +25,15 @@ jobs:
           export DEBIAN_FRONTEND=noninteractive
           sudo apt-get update
           sudo apt-get install -y bc bison flex build-essential libssl-dev libelf-dev cpio kmod git zip curl ca-certificates jq \
-            wget libffi-dev zlib1g-dev libreadline-dev libsqlite3-dev libbz2-dev libncurses5-dev libgdbm-dev liblzma-dev tk-dev
+            wget libffi-dev zlib1g-dev libreadline-dev libsqlite3-dev libbz2-dev libncurses5-dev libgdbm-dev liblzma-dev tk-dev \
+            device-tree-compiler python3
+          sudo ln -sf /usr/bin/python3 /usr/bin/python
 
-      - name: Configure git
-        run: |
-          git config --global http.sslVerify false
-          git config --global url."https://".insteadOf git://
-
-      - name: Clone Google GCC toolchain
+      - name: Clone Google GCC 4.8 toolchain
         run: |
           echo "Cloning GCC ARM32..."
-          TOOLCHAIN_URL="https://googlesource.com"
-          git clone --depth=1 -b android-7.1.2_r36 "${TOOLCHAIN_URL}" /tmp/gcc-arm
+          git clone --depth=1 -b android-7.1.2_r36 \
+            https://googlesource.com /tmp/gcc-arm
 
       - name: Verify toolchain
         run: |
@@ -47,7 +44,6 @@ jobs:
           export PATH="/tmp/gcc-arm/bin:${PATH}"
           export ARCH=${KERNEL_ARCH}
           export CROSS_COMPILE="arm-eabi-"
-
           mkdir -p out
 
           if [ -f "arch/arm/configs/lineage-j2lte_defconfig" ]; then
@@ -57,8 +53,8 @@ jobs:
           else
             DEFCONFIG=$(ls arch/arm/configs/*j2lte*_defconfig | head -n 1 | xargs -n 1 basename)
           fi
-          echo "Using defconfig: ${DEFCONFIG}"
 
+          echo "Using defconfig: ${DEFCONFIG}"
           make O=out "${DEFCONFIG}"
 
           echo "Building 3475-kernel..."
@@ -71,28 +67,28 @@ jobs:
             O=out \
             2>&1 | tee build.log
 
-      - name: Package AnyKernel2
+      - name: Package AnyKernel
         run: |
-          AK_URL="https://github.com"
-          git clone --depth=1 "${AK_URL}" anykernel
+          # Replace with your own j2lte-configured AnyKernel2/3 fork if needed
+          git clone --depth=1 https://github.com anykernel
           cd anykernel
-          rm -f zImage zImage-dtb Image Image.gz *.dtb
+          rm -rf .git README.md zImage zImage-dtb Image Image.gz *.dtb
 
           if [ -f "../out/arch/${KERNEL_ARCH}/boot/zImage-dtb" ]; then
             cp ../out/arch/${KERNEL_ARCH}/boot/zImage-dtb zImage
-            echo "✓ Copied zImage-dtb as zImage"
+            echo "Copied zImage-dtb as zImage"
           elif [ -f "../out/arch/${KERNEL_ARCH}/boot/zImage" ]; then
             cp ../out/arch/${KERNEL_ARCH}/boot/zImage zImage
-            echo "✓ Copied zImage"
+            echo "Copied zImage"
           else
-            echo "✗ No kernel image found!"
+            echo "No kernel image found!"
             ls -lah ../out/arch/${KERNEL_ARCH}/boot/
             exit 1
           fi
 
-          cp ../out/arch/${KERNEL_ARCH}/boot/dtb*.img . 2>/dev/null || echo "No DTB files"
-
-          zip -r9 "../3475Kernel-los19-${{ github.sha }}.zip" * -x .git README.md
+          cp ../out/arch/${KERNEL_ARCH}/boot/dtb*.img . 2>/dev/null || echo "No dtb*.img files"
+          cp ../out/arch/${KERNEL_ARCH}/boot/dts/*.dtb . 2>/dev/null || echo "No .dtb files"
+          zip -r9 "../3475Kernel-los19-${{ github.sha }}.zip" *
 
       - name: Upload AnyKernel package
         uses: actions/upload-artifact@v4
