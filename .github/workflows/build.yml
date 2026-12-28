@@ -1,34 +1,125 @@
-name: Build Kernel
+name: Compile 3475-Kernel (LineageOS 19.1)
 
 on:
+  push:
+    branches:
+      - lineage-19.1_ext4-backport
   workflow_dispatch:
 
+env:
+  KERNEL_ARCH: "arm"
+  KBUILD_BUILD_USER: "github-actions"
+  KBUILD_BUILD_HOST: "ci-server"
+
 jobs:
-  build:
+  build_and_package:
+    name: Build kernel & Package AnyKernel
     runs-on: ubuntu-22.04
+
     steps:
-      - name: Checkout source
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install build tools
+      - name: Install dependencies
         run: |
+          export DEBIAN_FRONTEND=noninteractive
           sudo apt-get update
-          sudo apt-get install -y bc bison flex libssl-dev make libc6-dev libncurses5-dev build-essential python2
+          sudo apt-get install -y bc bison flex build-essential libssl-dev libelf-dev cpio kmod git zip curl ca-certificates jq \
+            wget libffi-dev zlib1g-dev libreadline-dev libsqlite3-dev libbz2-dev libncurses5-dev libgdbm-dev liblzma-dev tk-dev \
+            device-tree-compiler python3
+          sudo ln -sf /usr/bin/python3 /usr/bin/python
 
-      - name: Download ARM GCC 4.8 toolchain
+      - name: Clone Google GCC 4.8 toolchain
         run: |
-          git clone --depth=1 https://github.com toolchain
+          git clone --depth=1 -b android-7.1.2_r36 \
+            https://googlesource.com /tmp/gcc-arm
 
       - name: Build kernel
         run: |
-          export ARCH=arm
-          export CROSS_COMPILE=$PWD/toolchain/bin/arm-eabi-
+          export PATH="/tmp/gcc-arm/bin:${PATH}"
+          export ARCH=${KERNEL_ARCH}
+          export CROSS_COMPILE="arm-eabi-"
           mkdir -p out
-          make O=out HOSTCFLAGS="-fcommon" lineage-j2lte_defconfig
-          make O=out HOSTCFLAGS="-fcommon" -j$(nproc)
 
-      - name: Upload compiled zImage
+          # Use committed .config if present, otherwise load j2lte defconfig
+          if [ -f ".config" ]; then
+            cp .config out/.config
+            make O=out olddefconfig
+          elif [ -f "arch/arm/configs/lineage-j2lte_defconfig" ]; then
+            make O=out lineage-j2lte_defconfig
+          elif [ -f "arch/arm/configs/lineage_j2lte_defconfig" ]; then
+            make O=out lineage_j2lte_defconfig
+          else
+            DEFCONFIG=$(ls arch/arm/configs/*j2lte*_defconfig | head -n 1 | xargs -n 1 basename)
+            make O=out "${DEFCONFIG}"
+          fi
+
+          mkdir -p out/security/tima_uevent
+          make -j$(nproc) \
+            HOSTCFLAGS="-fcommon" \
+            HOSTLDFLAGS="-fcommon" \
+            KCFLAGS="-Wno-error" \
+            CONFIG_WERROR=n \
+            O=out \
+            2>&1 | tee build.log
+
+      - name: Package AnyKernel3 for j2lte
+        run: |
+          git clone --depth=1 https://github.com anykernel
+          cd anykernel
+          rm -rf .git README.md modules patch ramdisk
+
+          if [ -f "../out/arch/${KERNEL_ARCH}/boot/zImage-dtb" ]; then
+            cp ../out/arch/${KERNEL_ARCH}/boot/zImage-dtb zImage
+            echo "Copied zImage-dtb as zImage"
+          elif [ -f "../out/arch/${KERNEL_ARCH}/boot/zImage" ]; then
+            cp ../out/arch/${KERNEL_ARCH}/boot/zImage zImage
+            echo "Copied zImage"
+          else
+            echo "No kernel image found!"
+            ls -lah ../out/arch/${KERNEL_ARCH}/boot/
+            exit 1
+          fi
+
+          # Configure anykernel.sh for Samsung Galaxy J2 (j2lte)
+          cat << 'EOF' > anykernel.sh
+          ### AnyKernel3 Ramdisk Mod Script
+          properties() { '
+          kernel.string=3475Kernel-lavenly for j2lte
+          do.devicecheck=1
+          do.modules=0
+          do.systemless=0
+          do.cleanup=1
+          do.cleanuponabort=0
+          device.name1=j2lte
+          device.name2=j2ltedd
+          device.name3=j2ltexx
+          '; }
+
+          block=/dev/block/platform/13540000.dwmmc0/by-name/BOOT;
+          is_slot_device=0;
+          ramdisk_compression=auto;
+          patch_vbmeta_flag=auto;
+
+          . tools/ak3-core.sh;
+
+          dump_boot;
+          write_boot;
+          EOF
+
+          zip -r9 "../3475Kernel-lavenly-${{ github.sha }}.zip" *
+
+      - name: Upload AnyKernel package
         uses: actions/upload-artifact@v4
         with:
-          name: kernel-zImage
-          path: out/arch/arm/boot/zImage*
+          name: 3475Kernel-lavenly
+          path: 3475Kernel-lavenly-${{ github.sha }}.zip
+          retention-days: 30
+
+      - name: Upload build log
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log-${{ github.sha }}
+          path: ${{ github.workspace }}/build.log
+          retention-days: 7
