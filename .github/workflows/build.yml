@@ -1,106 +1,34 @@
-name: Compile 3475-Kernel (LineageOS 19.1)
+name: Build Kernel
 
 on:
-  push:
-    branches:
-      - lineage-19.1_ext4-backport
   workflow_dispatch:
 
-env:
-  KERNEL_ARCH: "arm"
-  KBUILD_BUILD_USER: "github-actions"
-  KBUILD_BUILD_HOST: "ci-server"
-
 jobs:
-  build_and_package:
-    name: Build kernel & Package AnyKernel
+  build:
     runs-on: ubuntu-22.04
-
     steps:
-      - name: Checkout repository
+      - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Install dependencies
+      - name: Install build tools
         run: |
-          export DEBIAN_FRONTEND=noninteractive
           sudo apt-get update
-          sudo apt-get install -y bc bison flex build-essential libssl-dev libelf-dev cpio kmod git zip curl ca-certificates jq \
-            wget libffi-dev zlib1g-dev libreadline-dev libsqlite3-dev libbz2-dev libncurses5-dev libgdbm-dev liblzma-dev tk-dev \
-            device-tree-compiler python3
-          sudo ln -sf /usr/bin/python3 /usr/bin/python
+          sudo apt-get install -y bc bison flex libssl-dev make libc6-dev libncurses5-dev build-essential python2
 
-      - name: Clone Google GCC 4.8 toolchain
+      - name: Download ARM GCC 4.8 toolchain
         run: |
-          echo "Cloning GCC ARM32..."
-          git clone --depth=1 -b android-7.1.2_r36 \
-            https://googlesource.com /tmp/gcc-arm
-
-      - name: Verify toolchain
-        run: |
-          /tmp/gcc-arm/bin/arm-eabi-gcc --version
+          git clone --depth=1 https://github.com toolchain
 
       - name: Build kernel
         run: |
-          export PATH="/tmp/gcc-arm/bin:${PATH}"
-          export ARCH=${KERNEL_ARCH}
-          export CROSS_COMPILE="arm-eabi-"
+          export ARCH=arm
+          export CROSS_COMPILE=$PWD/toolchain/bin/arm-eabi-
           mkdir -p out
+          make O=out HOSTCFLAGS="-fcommon" lineage-j2lte_defconfig
+          make O=out HOSTCFLAGS="-fcommon" -j$(nproc)
 
-          if [ -f "arch/arm/configs/lineage-j2lte_defconfig" ]; then
-            DEFCONFIG="lineage-j2lte_defconfig"
-          elif [ -f "arch/arm/configs/lineage_j2lte_defconfig" ]; then
-            DEFCONFIG="lineage_j2lte_defconfig"
-          else
-            DEFCONFIG=$(ls arch/arm/configs/*j2lte*_defconfig | head -n 1 | xargs -n 1 basename)
-          fi
-
-          echo "Using defconfig: ${DEFCONFIG}"
-          make O=out "${DEFCONFIG}"
-
-          echo "Building 3475-kernel..."
-          mkdir -p out/security/tima_uevent
-          make -j$(nproc) \
-            HOSTCFLAGS="-fcommon" \
-            HOSTLDFLAGS="-fcommon" \
-            KCFLAGS="-Wno-error" \
-            CONFIG_WERROR=n \
-            O=out \
-            2>&1 | tee build.log
-
-      - name: Package AnyKernel
-        run: |
-          # Replace with your own j2lte-configured AnyKernel2/3 fork if needed
-          git clone --depth=1 https://github.com anykernel
-          cd anykernel
-          rm -rf .git README.md zImage zImage-dtb Image Image.gz *.dtb
-
-          if [ -f "../out/arch/${KERNEL_ARCH}/boot/zImage-dtb" ]; then
-            cp ../out/arch/${KERNEL_ARCH}/boot/zImage-dtb zImage
-            echo "Copied zImage-dtb as zImage"
-          elif [ -f "../out/arch/${KERNEL_ARCH}/boot/zImage" ]; then
-            cp ../out/arch/${KERNEL_ARCH}/boot/zImage zImage
-            echo "Copied zImage"
-          else
-            echo "No kernel image found!"
-            ls -lah ../out/arch/${KERNEL_ARCH}/boot/
-            exit 1
-          fi
-
-          cp ../out/arch/${KERNEL_ARCH}/boot/dtb*.img . 2>/dev/null || echo "No dtb*.img files"
-          cp ../out/arch/${KERNEL_ARCH}/boot/dts/*.dtb . 2>/dev/null || echo "No .dtb files"
-          zip -r9 "../3475Kernel-los19-${{ github.sha }}.zip" *
-
-      - name: Upload AnyKernel package
+      - name: Upload compiled zImage
         uses: actions/upload-artifact@v4
         with:
-          name: 3475Kernel-los19
-          path: 3475Kernel-los19-${{ github.sha }}.zip
-          retention-days: 30
-
-      - name: Upload build log
-        uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: build-log-${{ github.sha }}
-          path: ${{ github.workspace }}/build.log
-          retention-days: 7
+          name: kernel-zImage
+          path: out/arch/arm/boot/zImage*
