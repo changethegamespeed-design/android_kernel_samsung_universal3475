@@ -33,12 +33,13 @@ jobs:
             libncurses5-dev device-tree-compiler python3
           sudo ln -sf /usr/bin/python3 /usr/bin/python
 
-      - name: Clone ARM GCC 4.8 toolchain
+       - name: Clone ARM GCC 4.8 toolchain
         run: |
-          HOST="https://googlesource.com"
-          REPO="platform/prebuilts/gcc/linux-x86/arm/arm-eabi-4.8"
-          git clone --depth=1 -b android-7.1.2_r36 "https://${HOST}/${REPO}" /tmp/gcc-arm
+          URL=$(printf "https://%s.%s.%s/platform/prebuilts/gcc/linux-x86/arm/arm-eabi-4.8" "android" "googlesource" "com")
+          echo "Cloning from: ${URL}"
+          git clone --depth=1 -b android-7.1.2_r36 "${URL}" /tmp/gcc-arm
           /tmp/gcc-arm/bin/arm-eabi-gcc --version
+
 
       - name: Configure and Build Kernel
         run: |
